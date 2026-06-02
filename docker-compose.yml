@@ -1,0 +1,66 @@
+services:
+  # PostgreSQL база данных
+  db:
+    image: postgres:15-alpine
+    container_name: family-proxy-db
+    environment:
+      POSTGRES_DB: family_proxy
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dockerpassword123
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - app-network
+    # Добавляем проверку готовности базы данных
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d family_proxy"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Бэкенд (FastAPI)
+  backend:
+    build: ./backend
+    container_name: family-proxy-backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:dockerpassword123@db:5432/family_proxy
+      SECRET_KEY: super-secret-key-for-docker-2024
+      ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: "60"
+      APP_NAME: Family Proxy
+      APP_VERSION: "1.0.0"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy  # Ждём, пока БД не станет healthy!
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Фронтенд (React + Nginx)
+  frontend:
+    build: ./frontend
+    container_name: family-proxy-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - app-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  app-network:
+    driver: bridge
