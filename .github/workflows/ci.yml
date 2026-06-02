@@ -1,0 +1,115 @@
+name: Family Proxy CI/CD Pipeline
+
+# Запускать при каждом push или pull request в ветку main
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  # === ЗАДАЧА 1: Проверка и тестирование Бэкенда ===
+  backend-test:
+    name: Test Backend
+    runs-on: ubuntu-latest
+    
+    # Поднимаем тестовую базу данных PostgreSQL
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: family_proxy
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      # 1. Скачиваем код репозитория
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      # 2. Устанавливаем Python
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      
+      # 3. Устанавливаем зависимости
+      - name: Install dependencies
+        run: |
+          cd backend
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      # 4. Проверка синтаксиса и импортов (базовая валидация кода)
+      - name: Check Python syntax and imports
+        run: |
+          cd backend
+          python -m py_compile app/main.py
+          python -m py_compile app/auth.py
+          python -m py_compile app/database.py
+        env:
+          DATABASE_URL: postgresql://postgres:testpassword@localhost:5432/family_proxy
+          SECRET_KEY: test-secret-key-for-ci
+      
+      # 5. Проверка, что приложение успешно импортируется и стартует
+      - name: Verify FastAPI app loads
+        run: |
+          cd backend
+          python -c "from app.main import app; print('FastAPI app loaded successfully!')"
+        env:
+          DATABASE_URL: postgresql://postgres:testpassword@localhost:5432/family_proxy
+          SECRET_KEY: test-secret-key-for-ci
+
+  # === ЗАДАЧА 2: Сборка Фронтенда ===
+  frontend-build:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20' # Используем ту же версию, что и в Dockerfile
+      
+      - name: Install dependencies
+        run: |
+          cd frontend
+          npm ci # ci быстрее и надежнее install для CI
+      
+      - name: Build React app
+        run: |
+          cd frontend
+          npm run build
+
+  # === ЗАДАЧА 3: Проверка Docker-сборки ===
+  docker-build-check:
+    name: Verify Docker Build
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-build] # Запускается только если предыдущие задачи успешны
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Build Backend Docker Image
+        run: |
+          cd backend
+          docker build -t family-proxy-backend-check .
+      
+      - name: Build Frontend Docker Image
+        run: |
+          cd frontend
+          docker build -t family-proxy-frontend-check .
